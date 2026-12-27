@@ -25,6 +25,8 @@ def reciprocal_rank_fusion(rankings, k=60):
 
 
 class ResumeIndex:
+    embed_query = None
+
     def __init__(self, docs, sources=None):
         self.inventory = sorted(docs)
         self.chunks = {}
@@ -41,7 +43,9 @@ class ResumeIndex:
         self.bm25.idf = {k: max(v, 0.001) for k, v in self.bm25.idf.items()}
         self.collection = None
 
-    def enable_vectors(self, directory, embed, model, name="resume_profiles"):
+    def enable_vectors(
+        self, directory, embed, model, name="resume_profiles", embed_query=None
+    ):
         import chromadb
         from chromadb.config import Settings
 
@@ -73,11 +77,12 @@ class ResumeIndex:
             )
         self.collection = collection
         self.embed = embed
+        self.embed_query = embed_query or embed
         self.last_query = None
 
     def vector_ranking(self, question):
         if question != self.last_query:
-            self.query_vectors = self.embed([question])
+            self.query_vectors = (self.embed_query or self.embed)([question])
             self.last_query = question
         found = self.collection.query(
             query_embeddings=self.query_vectors,
@@ -117,28 +122,33 @@ class ResumeIndex:
         return grouped
 
 
-def enable_openai(index):
+def enable_cohere(index):
     import os
 
-    from openai import OpenAI
+    import cohere
 
-    from core.config import load_openai_config
+    from core.config import load_cohere_config
 
-    load_openai_config()  # Load local configuration and check credentials.
-    client = OpenAI(timeout=30, max_retries=1)
-    model = "text-embedding-3-small"
+    load_cohere_config()  # Load local configuration and check credentials.
+    client = cohere.ClientV2(api_key=os.getenv("COHERE_API_KEY"), timeout=30)
+    model = "embed-v4.0"
 
-    def embed(texts):
-        result = client.embeddings.create(
-            model=model, input=texts, encoding_format="float"
-        )
-        return [
-            item.embedding for item in sorted(result.data, key=lambda item: item.index)
-        ]
+    def embedder(input_type):
+        def embed(texts):
+            result = client.embed(
+                model=model,
+                texts=texts,
+                input_type=input_type,
+                embedding_types=["float"],
+            )
+            return result.embeddings.float_
+
+        return embed
 
     index.enable_vectors(
         os.getenv("CHROMA_DIRECTORY", "./data/chroma"),
-        embed,
+        embedder("search_document"),
         model,
         os.getenv("CHROMA_COLLECTION", "resume_profiles"),
+        embed_query=embedder("search_query"),
     )

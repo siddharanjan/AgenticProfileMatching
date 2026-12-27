@@ -6,14 +6,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-def load_openai_config() -> None:
+def load_cohere_config() -> None:
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-    if os.getenv("LLM_PROVIDER", "openai").lower() != "openai":
-        raise ValueError("This phase supports LLM_PROVIDER=openai only.")
-    if not os.getenv("OPENAI_API_KEY", "").strip():
-        raise ValueError("Set OPENAI_API_KEY in the environment or local .env file.")
+    if os.getenv("LLM_PROVIDER", "cohere").lower() != "cohere":
+        raise ValueError("This phase supports LLM_PROVIDER=cohere only.")
+    if not os.getenv("COHERE_API_KEY", "").strip():
+        raise ValueError("Set COHERE_API_KEY in the environment or local .env file.")
 
 
-def openai_model() -> str:
-    load_openai_config()
-    return os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+def cohere_model() -> str:
+    load_cohere_config()
+    return os.getenv("COHERE_MODEL", "command-a-03-2025")

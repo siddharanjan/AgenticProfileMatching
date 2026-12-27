@@ -21,7 +21,7 @@ python -m streamlit run app.py        # web interface
 python -m pytest -q                   # tests
 ```
 
-No API key is needed by default. To use OpenAI, copy `.env.example` to `.env`, add your key and run `python matching_agent.py --llm --hybrid --deep-llm`. `--llm` parses your messages and lets the model choose a tool, `--hybrid` adds vector search and `--deep-llm` reads the finalist resumes. This costs money and works on the sample resumes.
+No API key is needed by default. To use Cohere, copy `.env.example` to `.env`, add your key and run `python matching_agent.py --llm --hybrid --deep-llm`. `--llm` parses your messages and lets the model choose a tool, `--hybrid` adds vector search and `--deep-llm` reads the finalist resumes. This costs money and works on the sample resumes.
 
 ## Graph
 
@@ -85,7 +85,7 @@ graph TD;
 matching_agent.py   LangGraph state machine (main file)
 cli.py              command line chat
 app.py              Streamlit chat
-core/               state, models, scoring, reports, OpenAI calls
+core/               state, models, scoring, reports, Cohere calls
 tools/              agent tools and file tools
 rag/                resume chunking and search
                     (samples are in core/samples.py)
@@ -140,9 +140,10 @@ Other commands: `/help`, `/candidate Jane`, `/export shortlist.md`, `/reset`, `d
 - Without `--llm`, requests are matched with simple rules, so unusual wording may be missed. A message phrased as a question ("How about Docker?") is answered and does not change the requirements.
 - Only the skills listed in `core/screening.py` are recognised.
 - "Go" is told apart from the verb by the words around it, which can still be wrong.
-- In a job description, "not required" is not understood. It works as a follow-up message.
+- Years written as words are read up to fifteen.
 - Date ranges need a four-digit year. A role ends at a blank line, a section heading or the next date range. "Present" counts up to today.
 - Keeping every fully qualified resume means retrieval mostly affects which partial matches are screened.
-- The OpenAI options have only been tested with simulated responses.
+- The Cohere options have only been tested with simulated responses.
+- Cohere trial keys have low rate limits. `--deep-llm` makes one call per finalist and can hit them.
 - Sessions are kept in memory and are lost when the program closes.
 - The recommendation is a guide. A person should make the hiring decision.

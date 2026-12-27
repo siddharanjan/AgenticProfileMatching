@@ -11,7 +11,7 @@ from rich.text import Text
 
 from core.llm import RecruiterParser
 from matching_agent import MatchingAgent, demo, load_resumes
-from rag.rag_pipeline import enable_openai
+from rag.rag_pipeline import enable_cohere
 from core.reporting import depth_lines, years
 from core.screening import join
 
@@ -196,17 +196,17 @@ def main():
     parser.add_argument(
         "--llm",
         action="store_true",
-        help="Send recruiter requests to OpenAI for structured parsing",
+        help="Send recruiter requests to Cohere for structured parsing",
     )
     parser.add_argument(
         "--hybrid",
         action="store_true",
-        help="Send synthetic resume chunks and queries to OpenAI for Chroma vector retrieval",
+        help="Send synthetic resume chunks and queries to Cohere for Chroma vector retrieval",
     )
     parser.add_argument(
         "--deep-llm",
         action="store_true",
-        help="Send up to ten complete synthetic finalist resumes to OpenAI per search",
+        help="Send up to ten complete synthetic finalist resumes to Cohere per search",
     )
     args = parser.parse_args()
     if args.deep_llm and (args.directory):
@@ -228,7 +228,7 @@ def main():
         if args.hybrid:
             import langgraph  # noqa: F401 - check before incurring embedding costs
 
-            enable_openai(agent.index)
+            enable_cohere(agent.index)
     except ModuleNotFoundError:
         parser.error(
             "Install the model dependencies with python -m pip install -r requirements.txt"

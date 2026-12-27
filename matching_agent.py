@@ -32,6 +32,7 @@ from core.screening import (
     recommend,
     score_candidate,
     skills_in,
+    year_digits,
 )
 from core.state import State
 from tools.agent_tools import (
@@ -348,7 +349,7 @@ class MatchingAgent:
         }
 
     def local_requirements(self, state):
-        q = state["query"].lower()
+        q = year_digits(state["query"].lower())
         parsed = self.tools["extract_requirements"].invoke({"jd": q})
         req = {
             "must": parsed["mandatory_skills"],
@@ -366,6 +367,7 @@ class MatchingAgent:
         )
         if (
             not any(req.values())
+            and not (old and state["action"] == "edit" and skills_in(q))
             and not (old and re.search(YEARS, q))
             and not clear_minimum
         ):
@@ -400,14 +402,15 @@ class MatchingAgent:
         for clause in clauses:
             found = skills(clause)
             if re.search(
-                r"\b(remove|drop|ignore|without|forget|no longer|no more|no need|"
-                r"don't need|do not need|not (?:needed|required|necessary))\b",
+                r"^\s*no\b|\b(remove|drop|ignore|without|forget|no longer|no more|no need|"
+                r"don't need|do not need|isn't (?:needed|required|necessary)|"
+                r"not (?:needed|required|necessary|mandatory|essential))\b",
                 clause,
             ):
                 must, nice = must - found, nice - found
             elif re.search(
                 r"optional|preferred|desirable|bonus|(?:nice|good)[- ]to[- ]have|"
-                r"a (?:big |strong )?plus",
+                r"ideally|advantage|a (?:big |strong )?plus",
                 clause,
             ):
                 must, nice = must - found, nice | found
