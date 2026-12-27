@@ -4,7 +4,7 @@ import json
 
 from core.llm import RecruiterParser
 from matching_agent import MatchingAgent, demo
-from rag.rag_pipeline import enable_openai
+from rag.rag_pipeline import enable_cohere
 from core.reporting import years
 from core.screening import join
 
@@ -21,7 +21,7 @@ class Dashboard:
             allow_file_changes=False,
         )
         if hybrid:
-            enable_openai(self.agent.index)
+            enable_cohere(self.agent.index)
         self.messages = []
         self.state = {}
         self.failed = False

@@ -36,9 +36,9 @@ def setup():
             height=160,
             placeholder="Find React developers with 3+ years of experience. AWS preferred.",
         )
-        with st.expander("Optional OpenAI features"):
+        with st.expander("Optional Cohere features"):
             st.caption("Requires a server API key. These options can incur API charges.")
-            llm = st.checkbox("Parse recruiter messages with OpenAI", key="llm")
+            llm = st.checkbox("Parse recruiter messages with Cohere", key="llm")
             hybrid = st.checkbox("Embed synthetic resumes and search terms", key="hybrid")
             deep = st.checkbox("Analyze up to ten full synthetic resumes", key="deep")
         start = st.form_submit_button(

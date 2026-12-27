@@ -186,9 +186,7 @@ MODEL_TOOLS = (
 def choose_tool(model, tools, query, shortlist, resolve):
     """Let the model pick a tool. Only the request is sent, never resume text."""
     bound = model.bind_tools(
-        [tools[name] for name in MODEL_TOOLS],
-        tool_choice="required",
-        parallel_tool_calls=False,
+        [tools[name] for name in MODEL_TOOLS], tool_choice="REQUIRED"
     )
     response = bound.invoke(
         [
@@ -229,9 +227,8 @@ def choose_tool(model, tools, query, shortlist, resolve):
 
 def model_arguments(model, selected_tool, query, shortlist):
     """Only send the request and shortlist size. Resolve rank aliases locally."""
-    bound = model.bind_tools(
-        [selected_tool], tool_choice=selected_tool.name, parallel_tool_calls=False
-    )
+    # Only one tool is offered, so a required call can only be that one.
+    bound = model.bind_tools([selected_tool], tool_choice="REQUIRED")
     response = bound.invoke(
         [
             (

@@ -109,6 +109,14 @@ def mentions(text, skill):
 
 def canonical(term):
     """Map a model's label such as "Apache Kafka" to a supported skill name."""
+    # A model may answer "react developer" or "knowledge of react".
+    term = re.sub(
+        r"^(?:knowledge of|experience (?:with|in|of))\s+|"
+        r"\s+(?:developer|engineer|experience|development|programming|skills?)$",
+        "",
+        term.strip(),
+        flags=re.IGNORECASE,
+    )
     name = normalize(term).strip().replace(" ", "_")
     if name in SKILLS:
         return name
@@ -131,8 +139,26 @@ def skills_in(text):
     return found
 
 
+WORDS = (
+    "one two three four five six seven eight nine ten "
+    "eleven twelve thirteen fourteen fifteen"
+).split()
+WORD = "|".join(WORDS)
+
+
+def year_digits(text):
+    """Read "three years" and "three to five years" as figures."""
+    return re.sub(
+        rf"\b({WORD})\b(?=(?:\s*(?:-|to)\s*(?:{WORD}|\d+))?\s*\+?\s*(?:years?|yrs?)\b)",
+        lambda m: str(WORDS.index(m[1].lower()) + 1),
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def lower_bound(text):
     """Read "3-5 years" and "3 to 5 years" as 3 years."""
+    text = year_digits(text)
     return re.sub(
         r"(?<![\d.])(?<!from )(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*\d+(?:\.\d+)?"
         r"(\s*\+?\s*(?:years?|yrs?)\b)",
@@ -151,7 +177,7 @@ def normalize(text):
 
 
 PREFERRED = (
-    r"nice[- ]to[- ]have|good[- ]to[- ]have|preferred|optional|desirable|bonus"
+    r"nice[- ]to[- ]have|good[- ]to[- ]have|preferred|optional|desirable|bonus|ideally"
 )
 REQUIRED = r"must[- ]have|required|mandatory"
 TERMS = "|".join(
@@ -161,15 +187,38 @@ TERMS = "|".join(
 # "AWS would be a plus", "Docker and Kafka preferred"
 TRAILING = re.compile(
     rf"(?<![\w.])((?:{TERMS})(?:\s*(?:and|or|&|/)\s*(?:{TERMS}))*)(?:\s+experience)?"
-    rf"\s+(?:(?:is|are|would be|will be)\s+)?(?:a\s+(?:big\s+|strong\s+)?(?:plus|bonus)|"
-    rf"{PREFERRED})(?=\s*(?:[.,;!?)]|$))",
+    rf"\s+(?:(?:is|are|would be|will be)\s+)?(?:(?:a|an)\s+(?:\w+\s+)?(?:plus|bonus|advantage)|"
+    rf"advantageous|{PREFERRED})(?=\s*(?:[.,;!?)]|$))",
     re.IGNORECASE | re.MULTILINE,
 )
 
 
+SKILL_LIST = (
+    rf"(?:{TERMS})(?:\s*(?:,|and|or|&|/)\s*(?:{TERMS}))*"
+)
+NOT_NEEDED = r"(?:required|needed|necessary|mandatory|essential)"
+# "AWS is not required", "No AWS required", "Not required: AWS"
+NEGATED = re.compile(
+    rf"(?<![\w.])(?:"
+    rf"(?P<before>(?:{TERMS})(?:\s*(?:and|or|&|/)\s*(?:{TERMS}))*)(?:\s+experience)?"
+    rf"\s+(?:(?:is|are)\s+not|isn't|aren't|not)\s+(?:strictly\s+)?{NOT_NEEDED}"
+    rf"|not\s+{NOT_NEEDED}\s*:\s*{SKILL_LIST}"
+    rf"|(?:no|don't need|do not need|no need for)\s+{SKILL_LIST}"
+    rf"(?:\s+experience)?(?:\s+(?:is\s+)?{NOT_NEEDED})?"
+    rf")(?![\w])"
+    # "... but is a plus" keeps the skill as preferred
+    rf"(?P<plus>,?\s*but\s+(?:(?:is|it is|would be)\s+)?(?:a\s+plus|an\s+advantage|{PREFERRED}))?",
+    re.IGNORECASE,
+)
+
+
 def extract_requirements(jd: str) -> Requirements:
-    jd = lower_bound(normalize(jd))
+    jd = lower_bound(normalize(jd).replace("\u2019", "'"))
     nice = set()
+    for match in NEGATED.finditer(jd):
+        if match["plus"] and match["before"]:
+            nice |= skills_in("skills: " + match["before"])
+    jd = NEGATED.sub(" ", jd)
     for match in TRAILING.finditer(jd):
         nice |= skills_in("skills: " + match[1])
     rest = TRAILING.sub(" ", jd)
