@@ -101,3 +101,56 @@ def test_full_synthetic_file_pipeline(tmp_path):
     assert "Jane?" in agent.chat("Approve the final shortlist")
     agent.chat("yes")
     assert agent.graph.get_state(agent.config).values["approved_ids"] == ["Jane"]
+
+
+def test_real_adapter_offers_every_tool_without_sending_resumes():
+    calls = [
+        ("IntentResult", {"intent": "tool"}),
+        ("read_file", {"candidate_id": "A"}),
+    ]
+
+    def reply(request):
+        body = json.loads(request.content)
+        assert "Built React portals" not in request.content.decode()
+        name, data = calls.pop(0)
+        offered = {t["function"]["name"] for t in body["tools"]}
+        if name == "read_file":
+            assert body["tool_choice"] == "required"
+            assert offered >= {"list_files", "search_in_file", "delete_file"}
+            assert "state" not in json.dumps(body["tools"])
+        call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(data)},
+        }
+        return httpx.Response(
+            200,
+            json={
+                "id": "synthetic",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [call],
+                        },
+                    }
+                ],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        model = ChatOpenAI(
+            api_key="test-only",
+            model="gpt-4o-mini",
+            http_client=client,
+            max_retries=0,
+        )
+        agent = MatchingAgent({"A": "Built React portals."}, parser=RecruiterParser(model))
+        assert agent.chat("open A's resume") == "Built React portals."
+        assert not calls

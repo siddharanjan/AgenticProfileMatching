@@ -8,12 +8,18 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from tools import fs_tools as fs
 from core import reporting
+from core.experience import assess
 from core.llm import RecruiterParser
 from core.models import JobRequirements, ScoreWeights
+from core.requests import digits, file_intent, is_edit, is_question, is_search
+from core.samples import demo
 from rag.rag_pipeline import ResumeIndex
 from core.screening import (
+    SCREEN_SIZE,
+    SHORTLIST_SIZE,
     SKILLS,
     YEARS,
+    canonical,
     check_experience,
     extract_evidence,
     extract_requirements,
@@ -25,11 +31,13 @@ from core.screening import (
     ranking_changes,
     recommend,
     score_candidate,
+    skills_in,
 )
 from core.state import State
 from tools.agent_tools import (
     FILE_COMMANDS,
     build_tools,
+    choose_tool,
     file_request,
     model_arguments,
     tool_message,
@@ -58,20 +66,6 @@ def load_resumes(directory, sources=None):
     return docs
 
 
-def demo():
-    docs = {
-        "John": "5 years of React experience. Built React dashboards with TypeScript.",
-        "Jane": "3 years of React experience. Delivered React apps on AWS.",
-        "Sam": "2 years of React experience. Built React sites with Docker.",
-    }
-    for i in range(97):
-        stack = ["Python SQL", "Java AWS", "JavaScript", "Docker Kubernetes"][i % 4]
-        if i % 15 == 0:
-            stack = "React"
-        docs[f"Profile{i:02}"] = f"{1 + i % 4} years of {stack} experience."
-    return docs
-
-
 class MatchingAgent:
     def __init__(
         self,
@@ -84,7 +78,11 @@ class MatchingAgent:
         parser: RecruiterParser | None = None,
         analyzer=None,
         weights: ScoreWeights | None = None,
+        screen_size=SCREEN_SIZE,
+        allow_file_changes=True,
     ):
+        self.screen_size = max(screen_size, SHORTLIST_SIZE)
+        self.allow_file_changes = allow_file_changes
         self.parser = parser
         self.analyzer = analyzer
         self.weights = weights or ScoreWeights()
@@ -150,20 +148,37 @@ class MatchingAgent:
                 intent = self.parser.classify(q, bool(state.get("requirements")))
             except ValueError:
                 intent = "clarify"
-            action = intent if intent in ("search", "edit", "approve") else "inspect"
+            if intent == "edit" and is_question(q):
+                intent = "candidate"
+            if intent == "tool":
+                action = "tool"
+            else:
+                keep = intent in ("search", "edit", "approve")
+                action = intent if keep else "inspect"
             return {"history": history, "action": action, "intent": intent}
+        elif file_intent(q):
+            return {
+                "history": history,
+                "action": "file",
+                "intent": "file",
+                "pending_tool": self.plain_file_request(q),
+            }
+        elif is_search(q):
+            action = "search"
         elif lower.startswith(
             ("compare", "why", "show", "interview", "generate", "questions")
-        ) or self.asks_about_candidate(lower, state.get("shortlist", [])):
-            action = "inspect"
-            action = "inspect"
-        elif state.get("requirements") and not lower.startswith(
-            ("find", "new", "jd:", "search")
         ):
-            action = "edit"
+            action = "inspect"
+        elif state.get("requirements"):
+            asked = is_question(q) or self.asks_about_candidate(
+                lower, state.get("shortlist", [])
+            )
+            action = "inspect" if asked and not is_edit(q) else "edit"
+        elif is_question(q) and not skills_in(lower) and not re.search(YEARS, lower):
+            action = "inspect"
         intent = action
         if action == "inspect":
-            if re.search("question|interview|should i ask", lower):
+            if re.search("interview|should i ask|questions? for", lower):
                 intent = "interview"
             elif lower.startswith("why"):
                 intent = "explain"
@@ -181,25 +196,67 @@ class MatchingAgent:
         }
 
     def asks_about_candidate(self, q, shortlist):
-        """True for questions such as "tell me about John" or "who should we hire?"."""
-        if not shortlist or q.startswith(("find", "new", "jd:", "search")):
+        """True for requests such as "is Jane any good" that name no criteria."""
+        if not shortlist or is_edit(q):
             return False
-        question = q.endswith("?") or q.startswith(
-            ("tell", "what", "who", "should", "does", "is ", "how")
-        )
         parsed = extract_requirements(q)
-        criteria = parsed["must"] or parsed["nice"] or re.search(YEARS, q)
-        if re.search(r"\bwho\b.*\bhire\b", q):
-            return True
-        named = self.selected_ids(q, shortlist) or any(
+        if parsed["must"] or parsed["nice"] or re.search(YEARS, q):
+            return False
+        return bool(self.selected_ids(q, shortlist)) or any(
             mentions(q, cid) for cid in self.docs if len(cid) > 1
         )
-        return bool(named and (question or not criteria)) or bool(
-            question and not criteria
-        )
+
+    def plain_file_request(self, query):
+        """Turn "show me John's resume" into a tool call on a loaded profile."""
+        name, who, keyword = file_intent(query)
+        if name == "list_files":
+            return {"name": name, "args": {}}
+        cid = self.loaded_id(who)
+        if cid is None:
+            return {"error": f"No loaded resume for {who}."}
+        args = {"candidate_id": cid}
+        if keyword:
+            args["keyword"] = keyword
+        return {"name": name, "args": args}
+
+    def loaded_id(self, who):
+        """Match a name to one loaded profile. Paths never match."""
+        who = who.strip().lower()
+        exact = [c for c in self.docs if c.lower() == who]
+        matches = exact or [
+            c for c in self.docs if who in re.split(r"[_ -]", c.lower())
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def skill_answer(self, skills, names, shortlist):
+        """Answer "who knows AWS?" from the finalists' resumes."""
+        lines = []
+        rows = [r for r in shortlist if not names or r["id"] in names]
+        for skill in sorted(skills):
+            need = {"must": [skill], "nice": [], "years": 0}
+            found = []
+            for row in rows:
+                evidence = extract_evidence(row["id"], self.docs[row["id"]], need)
+                if skill in evidence["strengths"]:
+                    found.append(f"- {row['id']}: {evidence['evidence'][skill]}")
+            if found:
+                lines += [f"{skill}: {len(found)} of {len(rows)}", *found]
+            elif names:
+                lines.append(f"{skill}: not shown for {join(names)}.")
+            else:
+                lines.append(f"{skill}: None of the top {len(rows)} shows it.")
+        return "\n".join(lines)
 
     def candidate_answer(self, q, shortlist):
         names = self.selected_ids(q, shortlist)
+        asked = skills_in(q)
+        if asked and "hire" not in q:
+            return self.skill_answer(asked, names, shortlist)
+        minimum = re.search(YEARS, q)
+        if minimum and not names:
+            found = [r for r in shortlist if (r["years"] or 0) >= float(minimum[1])]
+            listed = join([f"{r['id']} ({r['years']:g})" for r in found])
+            return f"Finalists with {minimum[1]}+ relevant years: {listed}"
         if len(names) > 1:
             return self.compare_candidates(names, shortlist=shortlist)
         if names:
@@ -242,7 +299,7 @@ class MatchingAgent:
         }
         # A model-proposed label must be an approved job skill before it can affect ranking.
         for key in ("must", "nice"):
-            skills = [normalize(term).replace(" ", "_") for term in criteria[key]]
+            skills = [canonical(term) for term in criteria[key]]
             if not set(skills).issubset(SKILLS):
                 return {"action": "help"}
             criteria[key] = list(dict.fromkeys(skills))
@@ -325,9 +382,7 @@ class MatchingAgent:
         must, nice = set(old["must"]), set(old["nice"])
         q = normalize(q).replace("\u2019", "'")
 
-        def skills(text):
-            return {s for s in SKILLS if mentions(text, s)}
-
+        skills = skills_in
         swap = re.search(r"\b(?:replace|swap) (.+?) (?:with|for) (.+)", q)
         instead = re.search(r"(.+?)\binstead of\b(.+)", q)
         if swap or instead:
@@ -350,7 +405,11 @@ class MatchingAgent:
                 clause,
             ):
                 must, nice = must - found, nice - found
-            elif re.search(r"optional|preferred|nice[- ]to[- ]have|bonus", clause):
+            elif re.search(
+                r"optional|preferred|desirable|bonus|(?:nice|good)[- ]to[- ]have|"
+                r"a (?:big |strong )?plus",
+                clause,
+            ):
                 must, nice = must - found, nice | found
             else:
                 must, nice = must | found, nice - found
@@ -369,7 +428,10 @@ class MatchingAgent:
     def screen(self, state: State):
         return {
             "finalists": initial_screen(
-                self.docs, state["retrieved"], state["requirements"]
+                self.docs,
+                state["chunk_ids"],
+                state["requirements"],
+                self.screen_size,
             )
         }
 
@@ -378,7 +440,9 @@ class MatchingAgent:
         rows = []
         for cid in state["finalists"]:
             evidence = extract_evidence(cid, self.docs[cid], req, self.analyzer)
-            rows.append(check_experience(evidence, req["years"]))
+            row = check_experience(evidence, req["years"])
+            row["depth"] = assess(self.docs[cid], row["strengths"])
+            rows.append(row)
         return {"evaluations": rows}
 
     def rank(self, state: State):
@@ -444,6 +508,7 @@ class MatchingAgent:
 
     @staticmethod
     def selected_ids(q, shortlist):
+        q = digits(q)
         ids = []
         for row in shortlist:
             cid = row["id"]
@@ -529,6 +594,7 @@ class MatchingAgent:
 
     def understand_intent(self, state: State):
         update = self.parse_jd(state)
+        update.setdefault("pending_tool", None)
         if "approved" not in state:
             update.update(approved=False, approved_ids=[])
         update["messages"] = [HumanMessage(content=state["query"])]
@@ -538,8 +604,17 @@ class MatchingAgent:
     def plan_tool(self, state: State):
         query = state["query"].strip()
         rows = state.get("shortlist", [])
+        pending = state.get("pending_tool")
         try:
-            if state["action"] == "file":
+            if state["action"] == "tool":
+                name, args = choose_tool(
+                    self.parser.model, self.tools, query, rows, self.loaded_id
+                )
+            elif pending:
+                if "error" in pending:
+                    return {"action": "notice", "answer": pending["error"]}
+                name, args = pending["name"], pending["args"]
+            elif state["action"] == "file":
                 name, args = file_request(query)
             elif not rows or state["intent"] not in ("compare", "interview"):
                 return {"action": "inspect"}
@@ -569,7 +644,16 @@ class MatchingAgent:
                 "answer": "Check the candidate IDs or file command and try again.",
             }
         if name in ("write_file", "delete_file"):
-            return {"action": "confirm", "status": "confirming_file"}
+            if not self.allow_file_changes:
+                return {
+                    "action": "notice",
+                    "answer": "Saving and deleting files is not available here.",
+                }
+            return {
+                "action": "confirm",
+                "status": "confirming_file",
+                "pending_tool": {"name": name, "args": args},
+            }
         return {"action": "tool_result", "messages": [tool_message(name, args)]}
 
     def prepare_approval(self, state):
@@ -653,9 +737,7 @@ class MatchingAgent:
             return {"query": reply, "feedback": reply}
 
         def confirm_file(state):
-            command, _, filename = state["query"].strip().partition(" ")
-            name = FILE_COMMANDS[command]
-            args = {"filename": filename.strip()}
+            name, args = state["pending_tool"]["name"], state["pending_tool"]["args"]
             reply = interrupt(
                 f"{name} summaries/{args['filename']}? Type yes to confirm."
             )

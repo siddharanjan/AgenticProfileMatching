@@ -12,7 +12,7 @@ from rich.text import Text
 from core.llm import RecruiterParser
 from matching_agent import MatchingAgent, demo, load_resumes
 from rag.rag_pipeline import enable_openai
-from core.reporting import years
+from core.reporting import depth_lines, years
 from core.screening import join
 
 HELP = """Search     Find React candidates with 3 years of experience
@@ -21,7 +21,8 @@ Ask        Tell me about John  /  Who should we hire?
 Review     /rankings  /  /candidate Jane  /  show changes  /  show report
 Compare    Compare top 3  /  Why did Jane rank higher than John?
 Interview  Generate interview questions for Jane
-Files      /files  /  /read Jane  /  /find Jane React
+Files      show me John's resume  /  search Jane's resume for React
+           /files  /  /read Jane  /  /find Jane React
 Export     /export shortlist.md  /  /export shortlist.json
 Delete     /delete shortlist.md
 Finish     Approve the final shortlist  /  done
@@ -98,6 +99,9 @@ def detail(console, row):
         ("Preferred gaps", "missing_bonus"),
     ):
         console.print(safe(f"{label}: {join(row[key])}"))
+    console.print("Skill depth and recency", style="bold cyan")
+    for line in depth_lines(row):
+        console.print(safe(line))
     console.print("Resume evidence", style="bold cyan")
     for skill, excerpt in row["evidence"].items():
         console.print(
