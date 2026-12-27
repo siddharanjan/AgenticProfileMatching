@@ -16,6 +16,11 @@ QUESTION = re.compile(
     r"^(?:which|who|whom|whose|does|do|did|is|are|was|has|have|can|could|would|will|"
     r"should|what|how|why|any(?:one|body)?|tell|where|when)\b"
 )
+# "I wonder if Jane has Docker", "find out whether anyone knows AWS"
+INDIRECT = re.compile(
+    r"\b(?:wonder(?:ing)?|curious|(?:not |un)sure|find out|(?:need|want|like) to know|"
+    r"(?:tell me|let me know|do you know|check|see) (?:if|whether|who|which))\b"
+)
 NUMBERS = "one two three four five six seven eight nine ten".split()
 
 # Only reading, searching and listing can be asked for in plain words.
@@ -42,11 +47,13 @@ def command_text(q):
 
 
 def is_search(q):
-    return bool(SEARCH.match(command_text(q)))
+    text = command_text(q)
+    return bool(SEARCH.match(text)) and not INDIRECT.search(text)
 
 
 def is_edit(q):
-    return bool(EDIT.match(command_text(q)))
+    text = command_text(q)
+    return bool(EDIT.match(text)) and not INDIRECT.search(text)
 
 
 def is_question(q):
@@ -54,7 +61,7 @@ def is_question(q):
     q = q.lower().strip()
     if is_edit(q) or is_search(q):
         return False
-    return q.endswith("?") or bool(QUESTION.match(q))
+    return q.endswith("?") or bool(QUESTION.match(q) or INDIRECT.search(q))
 
 
 def file_intent(q):

@@ -18,6 +18,7 @@ from core.screening import (
     SCREEN_SIZE,
     SHORTLIST_SIZE,
     SKILLS,
+    SOFT,
     YEARS,
     canonical,
     check_experience,
@@ -199,9 +200,6 @@ class MatchingAgent:
     def asks_about_candidate(self, q, shortlist):
         """True for requests such as "is Jane any good" that name no criteria."""
         if not shortlist or is_edit(q):
-            return False
-        parsed = extract_requirements(q)
-        if parsed["must"] or parsed["nice"] or re.search(YEARS, q):
             return False
         return bool(self.selected_ids(q, shortlist)) or any(
             mentions(q, cid) for cid in self.docs if len(cid) > 1
@@ -403,14 +401,14 @@ class MatchingAgent:
             found = skills(clause)
             if re.search(
                 r"^\s*no\b|\b(remove|drop|ignore|without|forget|no longer|no more|no need|"
-                r"don't need|do not need|isn't (?:needed|required|necessary)|"
+                r"don't need|do not need|don't require|do not require|doesn't require|isn't (?:needed|required|necessary)|"
                 r"not (?:needed|required|necessary|mandatory|essential))\b",
                 clause,
             ):
                 must, nice = must - found, nice - found
             elif re.search(
                 r"optional|preferred|desirable|bonus|(?:nice|good)[- ]to[- ]have|"
-                r"ideally|advantage|a (?:big |strong )?plus",
+                r"ideally|advantage|a (?:big |strong )?plus|" + SOFT,
                 clause,
             ):
                 must, nice = must - found, nice | found
