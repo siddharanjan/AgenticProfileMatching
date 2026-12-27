@@ -18,6 +18,7 @@ class Dashboard:
             demo(),
             parser=model if llm else None,
             analyzer=model.analyze_resume if deep else None,
+            allow_file_changes=False,
         )
         if hybrid:
             enable_openai(self.agent.index)

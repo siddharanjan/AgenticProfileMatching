@@ -32,7 +32,9 @@ class RecruiterParser:
             IntentResult,
             f"Active search: {has_search}. Classify a new JD as search, changes as edit, "
             "questions about one candidate or who to hire as candidate, comparison as compare, ranking reasons as explain, screening questions as interview, "
-            "explicit shortlist approval as approve and ambiguous messages as clarify.",
+            "requests to list, open, search, save or delete files and reports as tool, "
+            "explicit shortlist approval as approve and ambiguous messages as clarify. "
+            "A question is never edit.",
             query,
         ).intent
 

@@ -172,6 +172,61 @@ def tool_message(name, args):
     )
 
 
+MODEL_TOOLS = (
+    "list_files",
+    "read_file",
+    "search_in_file",
+    "compare_candidates",
+    "generate_interview_questions",
+    "write_file",
+    "delete_file",
+)
+
+
+def choose_tool(model, tools, query, shortlist, resolve):
+    """Let the model pick a tool. Only the request is sent, never resume text."""
+    bound = model.bind_tools(
+        [tools[name] for name in MODEL_TOOLS],
+        tool_choice="required",
+        parallel_tool_calls=False,
+    )
+    response = bound.invoke(
+        [
+            (
+                "system",
+                "Choose one tool for the recruiter's request. Use the candidate name "
+                "as written, or #1, #2 for ranks. Do not guess missing values.",
+            ),
+            ("human", query),
+        ]
+    )
+    calls = response.tool_calls
+    if len(calls) != 1 or calls[0]["name"] not in MODEL_TOOLS:
+        raise ValueError("Expected one tool call.")
+    name, args = calls[0]["name"], calls[0]["args"]
+    by_rank = {f"#{i}": row["id"] for i, row in enumerate(shortlist, 1)}
+
+    def candidate(value):
+        cid = by_rank.get(value) or resolve(str(value))
+        if cid is None:
+            raise ValueError("Specify a loaded resume ID.")
+        return cid
+
+    if name == "list_files":
+        return name, {}
+    if name in ("write_file", "delete_file"):
+        filename = str(args.get("filename", ""))
+        report_path(filename)
+        return name, {"filename": filename}
+    if name == "compare_candidates":
+        ids = [candidate(value) for value in args.get("candidate_ids", [])]
+        return name, {"candidate_ids": ids}
+    clean = {"candidate_id": candidate(args.get("candidate_id"))}
+    if name == "search_in_file":
+        clean["keyword"] = str(args.get("keyword", ""))
+    return name, clean
+
+
 def model_arguments(model, selected_tool, query, shortlist):
     """Only send the request and shortlist size. Resolve rank aliases locally."""
     bound = model.bind_tools(

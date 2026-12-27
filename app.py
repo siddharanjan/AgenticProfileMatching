@@ -4,6 +4,7 @@ import streamlit as st
 
 from web.dashboard import Dashboard, comparison_rows, ranking_rows
 from core.screening import join
+from core.reporting import depth_lines
 
 
 def reset():
@@ -119,6 +120,9 @@ def candidate_view(by_id):
         ):
             st.caption(label)
             st.text(join(row[key]))
+    st.markdown("**Skill depth and recency**")
+    for line in depth_lines(row):
+        st.text(line)
     st.markdown("**Resume evidence**")
     if not row["evidence"]:
         st.caption("No supporting excerpts found.")

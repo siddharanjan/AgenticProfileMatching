@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class IntentResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     intent: Literal[
-        "search", "edit", "compare", "explain", "interview", "candidate", "approve", "clarify"
+        "search", "edit", "compare", "explain", "interview", "candidate", "tool", "approve", "clarify"
     ]
 
 

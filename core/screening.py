@@ -7,6 +7,7 @@ PROJECT = re.compile(
     r"\b(built|led|implemented|designed|delivered|deployed|developed)\b", re.IGNORECASE
 )
 SHORTLIST_SIZE = 10
+SCREEN_SIZE = 30
 
 SKILLS = [
     "react",
@@ -49,6 +50,9 @@ SKILLS = [
     "machine_learning",
     "project_management",
     "data_analysis",
+    "kafka",
+    "microservices",
+    "spring_boot",
 ]
 YEARS = r"\b(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b"
 
@@ -59,9 +63,82 @@ class Requirements(TypedDict):
     years: float
 
 
+GO_BEFORE = [
+    r"skills?:\s*",
+    r"[,/:(]\s*",
+    r"^\W*",
+    r"\b(?:with|in|of|using|requires?|required|add|need|want|know|knows|and|or|have|"
+    r"preferred|mandatory|drop|remove|replace|swap|for|built|wrote) ",
+]
+PATTERNS = {
+    "kafka": r"(?:apache )?kafka",
+    "microservices": r"micro[- ]?services?",
+    "spring": r"spring(?:[- ]?boot)?",
+    "spring_boot": r"spring[- ]?boot",
+}
+
+
+def go_match(text):
+    """Golang, or "go" used as a name rather than a verb."""
+    for match in re.finditer(r"(?<![\w-])go(?:lang)?(?![\w-])", text, re.IGNORECASE):
+        if match[0].lower() == "golang":
+            return match
+        before, after = text[: match.start()], text[match.end() :]
+        if re.match(r"\s+(?:build|ahead|live|beyond|through|to[- ]market)\b", after, re.I):
+            continue
+        if any(re.search(p + r"$", before, re.I) for p in GO_BEFORE) or re.match(
+            r"\s*(?:[,/]|developer|engineer|experience|programming|services?\b)",
+            after,
+            re.I,
+        ):
+            return match
+    return None
+
+
+def term_pattern(skill):
+    return PATTERNS.get(skill, re.escape(skill.replace("_", " ")))
+
+
 def mentions(text, skill):
+    if skill == "go":
+        return go_match(text)
     return re.search(
-        r"(?<!\w)" + re.escape(skill.replace("_", " ")) + r"(?!\w)", text, re.IGNORECASE
+        r"(?<!\w)(?:" + term_pattern(skill) + r")(?!\w)", text, re.IGNORECASE
+    )
+
+
+def canonical(term):
+    """Map a model's label such as "Apache Kafka" to a supported skill name."""
+    name = normalize(term).strip().replace(" ", "_")
+    if name in SKILLS:
+        return name
+    if name == "golang":
+        return "go"
+    for skill, pattern in PATTERNS.items():
+        if re.fullmatch(pattern, term.strip(), re.IGNORECASE):
+            return skill
+    return name
+
+
+def skills_in(text):
+    """Skills named in a request or job description."""
+    found = {skill for skill in SKILLS if mentions(text, skill)}
+    # "Spring Boot" asks for spring_boot, not for both.
+    if "spring_boot" in found and not mentions(
+        re.sub(PATTERNS["spring_boot"], "", text, flags=re.I), "spring"
+    ):
+        found.discard("spring")
+    return found
+
+
+def lower_bound(text):
+    """Read "3-5 years" and "3 to 5 years" as 3 years."""
+    return re.sub(
+        r"(?<![\d.])(?<!from )(\d+(?:\.\d+)?)\s*(?:-|–|—|\bto\b)\s*\d+(?:\.\d+)?"
+        r"(\s*\+?\s*(?:years?|yrs?)\b)",
+        r"\1\2",
+        text,
+        flags=re.IGNORECASE,
     )
 
 
@@ -73,29 +150,41 @@ def normalize(text):
     )
 
 
+PREFERRED = (
+    r"nice[- ]to[- ]have|good[- ]to[- ]have|preferred|optional|desirable|bonus"
+)
+REQUIRED = r"must[- ]have|required|mandatory"
+TERMS = "|".join(
+    [r"golang", r"spring[- ]?boot"]
+    + [term_pattern(s) for s in sorted(SKILLS, key=len, reverse=True)]
+)
+# "AWS would be a plus", "Docker and Kafka preferred"
+TRAILING = re.compile(
+    rf"(?<![\w.])((?:{TERMS})(?:\s*(?:and|or|&|/)\s*(?:{TERMS}))*)(?:\s+experience)?"
+    rf"\s+(?:(?:is|are|would be|will be)\s+)?(?:a\s+(?:big\s+|strong\s+)?(?:plus|bonus)|"
+    rf"{PREFERRED})(?=\s*(?:[.,;!?)]|$))",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
 def extract_requirements(jd: str) -> Requirements:
-    must, nice = set(), set()
-    jd = re.sub(
-        r"([\w.+#]+)\s+(?:is\s+)?(optional|preferred|nice[- ]to[- ]have)\s*([.,;]|$)",
-        r"\2 \1\3 required ",
-        jd,
-        flags=re.IGNORECASE,
-    )
-    optional = False
-    for part in re.split(
-        r"(nice[- ]to[- ]have|preferred|optional|bonus|must[- ]have|required|mandatory)\b",
-        normalize(jd),
-    ):
-        if part in ("nice-to-have", "nice to have", "preferred", "optional", "bonus"):
+    jd = lower_bound(normalize(jd))
+    nice = set()
+    for match in TRAILING.finditer(jd):
+        nice |= skills_in("skills: " + match[1])
+    rest = TRAILING.sub(" ", jd)
+    must, optional = set(), False
+    for part in re.split(rf"({PREFERRED}|{REQUIRED}|(?<=[.!?])\s)", rest):
+        if re.fullmatch(PREFERRED, part):
             optional = True
-        elif part in ("must-have", "must have", "required", "mandatory"):
+        elif re.fullmatch(REQUIRED + r"|\s", part):
             optional = False
         else:
-            (nice if optional else must).update(s for s in SKILLS if mentions(part, s))
+            (nice if optional else must).update(skills_in(part))
     return {
         "must": sorted(must),
         "nice": sorted(nice - must),
-        "years": max(map(float, re.findall(YEARS, jd.lower())), default=0),
+        "years": max(map(float, re.findall(YEARS, jd)), default=0),
     }
 
 
@@ -122,35 +211,49 @@ def sentences_of(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-def initial_screen(documents, retrieved, req):
-    """Screen every unique ID. Retrieval order breaks equal coverage ties."""
-    inventory = dict.fromkeys([*retrieved, *documents])
+def coverage(text, req):
+    """Return (mandatory matches, meets the years, preferred matches)."""
+    from core.experience import affirmed, dated_experience
 
-    def coverage(cid):
-        lines = [
-            normalize(line)
-            for line in sentences_of(documents[cid])
-            if not (
-                NEGATIVE.search(line)
-                or INSTRUCTION.search(line)
-                or UNCERTAIN.search(line)
-            )
+    lines = [normalize(line) for line in affirmed(text)]
+    joined = "\n".join(lines)
+    matches = sum(bool(mentions(joined, skill)) for skill in req["must"])
+    preferred = sum(bool(mentions(joined, skill)) for skill in req["nice"])
+    stated = [
+        value for line in lines for value in durations_in(line, req["must"]).values()
+    ]
+    years = max(stated) if stated else dated_experience(text, req["must"])[0]
+    tenure = bool(req["years"]) and (years or 0) >= req["years"]
+    return matches, tenure, preferred
+
+
+def initial_screen(documents, retrieved, req, size=SCREEN_SIZE):
+    """Round one: keyword coverage over the best retrieved resumes.
+
+    retrieved maps candidate IDs, best first, to their matching chunks.
+    """
+    ranked = [cid for cid, hits in retrieved.items() if hits]
+    pool = ranked[:size]
+    if len(pool) < SHORTLIST_SIZE:
+        pool += [c for c in dict.fromkeys([*retrieved, *documents]) if c not in pool]
+    scores = {cid: coverage(text, req) for cid, text in documents.items()}
+    # Keyword retrieval must not drop someone who meets every requirement.
+    if req["must"] or req["years"]:
+        pool += [
+            cid
+            for cid in dict.fromkeys([*retrieved, *documents])
+            if cid not in pool
+            and scores[cid][0] == len(req["must"])
+            and (not req["years"] or scores[cid][1])
         ]
-        text = "\n".join(lines)
-        matches = sum(bool(mentions(text, normalize(skill))) for skill in req["must"])
-        preferred = sum(bool(mentions(text, normalize(skill))) for skill in req["nice"])
-        tenure = req["years"] and any(
-            value >= req["years"]
-            for line in lines
-            for value in durations_in(line, req["must"]).values()
-        )
-        return -matches, -int(tenure), -preferred
-
-    return sorted(inventory, key=coverage)[:SHORTLIST_SIZE]
+    return sorted(pool, key=lambda cid: tuple(-int(x) for x in scores[cid]))[
+        :SHORTLIST_SIZE
+    ]
 
 
 def durations_in(sentence, required):
     """Link an explicit duration to a required skill without summing overlapping roles."""
+    sentence = lower_bound(sentence)
     matches = list(re.finditer(YEARS, sentence))
     if len(matches) != 1:
         return {}
@@ -162,7 +265,7 @@ def durations_in(sentence, required):
         return {}
     before, after = sentence[: match.start()], sentence[match.end() :]
     for skill in required:
-        term = re.escape(normalize(skill.replace("_", " ")))
+        term = "(?:" + term_pattern(skill) + ")"
         prefix = r"^\s*(?:(?:of|in|with|using|experience|working|as|a)\s+)*"
         if re.search(prefix + term + r"(?!\w)", after) or re.search(
             r"(?<!\w)" + term + r"(?: experience)?[\s:–-]*$", before
@@ -179,7 +282,7 @@ def source_facts(sentences, req):
             continue
         normalized = normalize(line)
         for skill in req["must"] + req["nice"]:
-            hit = mentions(normalized, normalize(skill))
+            hit = mentions(normalized, skill)
             if not hit:
                 continue
             if NEGATIVE.search(line):
@@ -195,8 +298,26 @@ def source_facts(sentences, req):
     return facts
 
 
+def general_experience(text, sentences, required):
+    """Years of work that the resume does not tie to any required skill."""
+    from core.experience import dated_experience
+
+    if not required:
+        return None
+    stated = [
+        value
+        for line in sentences
+        if not (NEGATIVE.search(line) or INSTRUCTION.search(line))
+        and not any(mentions(normalize(line), skill) for skill in required)
+        for value in durations_in(normalize(line), []).values()
+    ]
+    return max([*stated, dated_experience(text, [])[0] or 0]) or None
+
+
 def extract_evidence(cid, text, req, analyzer=None):
     """Collect skill evidence independently of the current tenure threshold."""
+    from core.experience import dated_experience
+
     sentences = sentences_of(text)
     facts = source_facts(sentences, req)
     selected = set(facts)
@@ -239,6 +360,13 @@ def extract_evidence(cid, text, req, analyzer=None):
     ambiguous = len({v for v in facts.values() if v is not None}) > 1
     if ambiguous:
         years = None
+    refs_dated = {}
+    if not any(value is not None for value in facts.values()):
+        years, line = dated_experience(text, req["must"])
+        if line:
+            number = next((n for n, s in enumerate(sentences, 1) if s in line), 1)
+            refs_dated = {f"experience {number}": number}
+    general = general_experience(text, sentences, req["must"])
     unverified = [
         s
         for s in req["must"]
@@ -250,6 +378,7 @@ def extract_evidence(cid, text, req, analyzer=None):
         **conflict_refs,
         **{f"denial of {s}": n for s, n in denied.items()},
         **{f"experience {n}": n for n in durations},
+        **refs_dated,
     }
     return {
         "id": cid,
@@ -264,6 +393,8 @@ def extract_evidence(cid, text, req, analyzer=None):
         "contradicted": contradicted,
         "warnings": warnings,
         "ambiguous_duration": ambiguous,
+        "general_years": general,
+        "skills_required": req["must"],
     }
 
 
@@ -278,6 +409,12 @@ def check_experience(evidence, minimum):
             warnings.append("Multiple relevant durations need verification.")
         if evidence["years"] is None:
             unverified.append(label)
+            general = evidence.get("general_years")
+            if general and general >= minimum:
+                warnings.append(
+                    f"Manual review: {general:g} years of general experience, "
+                    f"none tied to {join(evidence['skills_required'])}."
+                )
         elif evidence["years"] < minimum:
             contradicted.append(label)
     return {
@@ -360,6 +497,8 @@ def recommend(row, other):
         decision = "No hire"
         borderline = len(row["gaps"]) <= 1
         label = "No hire for now (borderline)" if borderline else "No hire"
+        if any(w.startswith("Manual review") for w in row["warnings"]):
+            label = "No hire for now (manual review needed)"
         text = f"{label}. " + ". ".join(reasons) + "."
     return {"decision": decision, "recommendation": text}
 

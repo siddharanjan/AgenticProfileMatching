@@ -79,6 +79,17 @@ def build_report(state, sources, chunks):
     }
 
 
+def depth_lines(row):
+    lines = []
+    for skill, d in row.get("depth", {}).items():
+        dated = f"{d['years']:g} dated years" if d["years"] is not None else "no dates"
+        used = f"last used {d['last_used']}" if d["last_used"] else "recency unknown"
+        lines.append(
+            f"{skill}: {d['level']}, {d['projects']} project statements, {dated}, {used}"
+        )
+    return lines
+
+
 def years(row):
     return "unverified" if row["years"] is None else f"{row['years']:g}"
 
@@ -109,6 +120,7 @@ def comparison(rows):
             join(row["gaps"]),
             join(row["missing_bonus"]),
             join(row["examples"]),
+            "; ".join(depth_lines(row)) or "none",
             ", ".join(f"{key} {value:g}" for key, value in row["breakdown"].items()),
             "; ".join(f"{key} (sentence {n})" for key, n in row["references"].items())
             or "none",
@@ -123,6 +135,7 @@ def comparison(rows):
         "Required gaps",
         "Preferred gaps",
         "Projects",
+        "Depth",
         "Points",
         "Evidence",
         "Recommendation",
@@ -152,6 +165,10 @@ def candidate_markdown(row):
         f"- Unverified: {md(join(row['unverified']))}",
         f"- Contradicted or below minimum: {md(join(row['contradicted']))}",
         f"- Preferred gaps: {md(join(row['missing_bonus']))}",
+        "",
+        "### Skill depth and recency",
+        "",
+        *[f"- {md(line)}" for line in depth_lines(row)],
         "",
         "### Resume evidence",
         "",

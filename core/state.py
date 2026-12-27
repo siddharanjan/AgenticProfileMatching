@@ -34,3 +34,4 @@ class State(TypedDict, total=False):
     approved_ids: list[str]
     approval_prompt: str
     pending_ids: list[str]
+    pending_tool: dict | None
