@@ -70,3 +70,67 @@ def test_the_same_wording_works_as_a_follow_up(message, expected):
     agent.chat("React and AWS")
     agent.chat(message)
     assert requirements(agent) == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "I wonder if Jane has Docker",
+        "I wonder if anyone has Docker",
+        "I'm curious whether John knows AWS",
+        "I need to know if Sam has used AWS",
+        "Find out if Jane has Docker",
+        "Not sure Jane has Docker",
+    ],
+)
+def test_indirect_questions_change_nothing(message):
+    agent = MatchingAgent(demo())
+    agent.chat("React and 3 years")
+    before = agent.graph.get_state(agent.config).values
+    answer = agent.chat(message)
+    after = agent.graph.get_state(agent.config).values
+    assert after["requirements"] == before["requirements"]
+    assert after["shortlist"] == before["shortlist"]
+    assert "docker" in answer or "aws" in answer
+
+
+@pytest.mark.parametrize(
+    "jd",
+    [
+        "React required. AWS helps but is not essential.",
+        "React required. Familiarity with AWS would be great.",
+        "We need React. AWS would help.",
+        "React required. We don't require AWS but it would be great.",
+    ],
+)
+def test_soft_wording_is_preferred(jd):
+    req = extract_requirements(jd)
+    assert (req["must"], req["nice"]) == (["react"], ["aws"])
+
+
+@pytest.mark.parametrize(
+    "jd",
+    [
+        "We need React. We don't require AWS.",
+        "React developer. We do not require AWS experience",
+        "React required, the role doesn't require AWS",
+    ],
+)
+def test_do_not_require_is_not_mandatory(jd):
+    req = extract_requirements(jd)
+    assert (req["must"], req["nice"]) == (["react"], [])
+
+
+@pytest.mark.parametrize(
+    "message, nice",
+    [
+        ("AWS helps but is not essential", ["aws"]),
+        ("Familiarity with AWS would be great", ["aws"]),
+        ("We don't require AWS", []),
+    ],
+)
+def test_soft_wording_as_a_follow_up(message, nice):
+    agent = MatchingAgent(demo())
+    agent.chat("React and AWS")
+    agent.chat(message)
+    assert requirements(agent) == {"must": ["react"], "nice": nice, "years": 0}

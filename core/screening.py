@@ -184,11 +184,16 @@ TERMS = "|".join(
     [r"golang", r"spring[- ]?boot"]
     + [term_pattern(s) for s in sorted(SKILLS, key=len, reverse=True)]
 )
+# "helps", "would be great"
+SOFT = (
+    r"helps|would help|(?:(?:is|are|would be|will be)\s+)?"
+    r"(?:great|useful|helpful|beneficial|welcome)"
+)
 # "AWS would be a plus", "Docker and Kafka preferred"
 TRAILING = re.compile(
     rf"(?<![\w.])((?:{TERMS})(?:\s*(?:and|or|&|/)\s*(?:{TERMS}))*)(?:\s+experience)?"
     rf"\s+(?:(?:is|are|would be|will be)\s+)?(?:(?:a|an)\s+(?:\w+\s+)?(?:plus|bonus|advantage)|"
-    rf"advantageous|{PREFERRED})(?=\s*(?:[.,;!?)]|$))",
+    rf"advantageous|{PREFERRED}|{SOFT})(?=\s*(?:[.,;!?)]|$|but\b|although\b|though\b))",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -205,9 +210,13 @@ NEGATED = re.compile(
     rf"|not\s+{NOT_NEEDED}\s*:\s*{SKILL_LIST}"
     rf"|(?:no|don't need|do not need|no need for)\s+{SKILL_LIST}"
     rf"(?:\s+experience)?(?:\s+(?:is\s+)?{NOT_NEEDED})?"
+    # "We don't require AWS"
+    rf"|(?:don't|do not|doesn't|does not)\s+(?:strictly\s+)?(?:require|expect|mandate)\s+"
+    rf"{SKILL_LIST}(?:\s+experience)?"
     rf")(?![\w])"
     # "... but is a plus" keeps the skill as preferred
-    rf"(?P<plus>,?\s*but\s+(?:(?:is|it is|would be)\s+)?(?:a\s+plus|an\s+advantage|{PREFERRED}))?",
+    rf"(?P<plus>,?\s*but\s+(?:(?:is|it is|it would be|would be|it)\s+)?"
+    rf"(?:a\s+plus|an\s+advantage|{PREFERRED}|{SOFT}))?",
     re.IGNORECASE,
 )
 
@@ -216,8 +225,9 @@ def extract_requirements(jd: str) -> Requirements:
     jd = lower_bound(normalize(jd).replace("\u2019", "'"))
     nice = set()
     for match in NEGATED.finditer(jd):
-        if match["plus"] and match["before"]:
-            nice |= skills_in("skills: " + match["before"])
+        if match["plus"]:
+            negated = match[0][: -len(match["plus"])]
+            nice |= skills_in(negated) | skills_in("skills: " + (match["before"] or ""))
     jd = NEGATED.sub(" ", jd)
     for match in TRAILING.finditer(jd):
         nice |= skills_in("skills: " + match[1])
